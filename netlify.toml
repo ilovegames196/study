@@ -1,5 +1,5 @@
 [build]
-  command = "curl -fsSL https://bun.sh | bash && export PATH=\"$HOME/.bun/bin:$PATH\" && bun install && bun run fetch:webblox && mkdir -p dist && cp -r webblox/* dist/ && cp -r vendor/webblox/engine dist/engine && cp $(bun -e \"console.log(Bun.resolveSync('@mercuryworkshop/epoxy-transport', '.'))\") dist/epoxy.mjs"
+  command = "bun run fetch:webblox && mkdir -p dist && cp -r webblox/* dist/ && cp -r vendor/webblox/engine dist/engine && cp $(bun -e \"console.log(Bun.resolveSync('@mercuryworkshop/epoxy-transport', '.'))\") dist/epoxy.mjs"
   publish = "dist"
 
 [[headers]]
