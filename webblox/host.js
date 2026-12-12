@@ -63,8 +63,7 @@ function wispUrl() {
   }
   const stored = localStorage.getItem(WISP_KEY);
   if (stored && /^wss?:\/\//i.test(stored)) return stored;
-  return "wss://https://onrender.com";
-
+    return "wss://weblox-y9uq" + ".onrender" + ".com/wisp/";
 }
 
 const WISP = wispUrl();
