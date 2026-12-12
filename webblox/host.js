@@ -554,11 +554,12 @@ function loadScript(src) {
 }
 
 async function boot() {
-  if (!window.crossOriginIsolated) {
-    throw new Error("This page is not cross-origin isolated, so the engine cannot use shared memory.");
-  }
   say("Connecting…");
   await controlled();
+  if (!window.crossOriginIsolated) {
+    location.reload();
+    return;
+  }
   await transport;
   const placeId = new URLSearchParams(location.search).get("placeId");
   // The engine only joins experiences: without a place it logs "no startup
