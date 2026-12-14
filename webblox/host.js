@@ -63,7 +63,7 @@ function wispUrl() {
   }
   const stored = localStorage.getItem(WISP_KEY);
   if (stored && /^wss?:\/\//i.test(stored)) return stored;
-  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`;
+    return "wss://weblox-y9uq" + ".onrender" + ".com/wisp/";
 }
 
 const WISP = wispUrl();
@@ -554,11 +554,12 @@ function loadScript(src) {
 }
 
 async function boot() {
-  if (!window.crossOriginIsolated) {
-    throw new Error("This page is not cross-origin isolated, so the engine cannot use shared memory.");
-  }
   say("Connecting…");
   await controlled();
+  if (!window.crossOriginIsolated) {
+    location.reload();
+    return;
+  }
   await transport;
   const placeId = new URLSearchParams(location.search).get("placeId");
   // The engine only joins experiences: without a place it logs "no startup
