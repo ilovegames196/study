@@ -49,18 +49,11 @@ const say = (text) => {
 
 // ---- Wisp transport ---------------------------------------------------------
 
-const WISP_SERVERS = [
-  "wss://weblox-y9uq" + ".onrender" + ".com/wisp/",
-  "wss://study-lfxs" + ".onrender" + ".com/wisp/"
-];
+// Opened with ?wisp=<server> (the opener may be on another origin, so
+// localStorage cannot carry it), the page remembers that server for the joins
+// that follow. Otherwise it uses /wisp/ on this host, which server.ts serves.
 
-// Wake both Render servers immediately on page load so neither sleeps
-WISP_SERVERS.forEach((wss) => {
-  const httpUrl = wss.replace(/^wss:/i, "https:").replace(/\/wisp\/?$/, "/");
-  fetch(httpUrl, { mode: "no-cors" }).catch(() => {});
-});
-
-function getWispServers() {
+function wispUrl() {
   const url = new URL(location.href);
   const given = url.searchParams.get("wisp");
   if (given !== null) {
@@ -69,77 +62,32 @@ function getWispServers() {
     history.replaceState(history.state, "", url);
   }
   const stored = localStorage.getItem(WISP_KEY);
-  if (stored && /^wss?:\/\//i.test(stored)) return [stored];
-
-  const startIdx = Number(sessionStorage.getItem("wisp_idx") || 0) % WISP_SERVERS.length;
-  sessionStorage.setItem("wisp_idx", String(startIdx + 1));
-  return [
-    WISP_SERVERS[startIdx],
-    ...WISP_SERVERS.filter((_, i) => i !== startIdx)
-  ];
+  if (stored && /^wss?:\/\//i.test(stored)) return stored;
+    return "wss://weblox-y9uq" + ".onrender" + ".com/wisp/";
 }
 
-const ACTIVE_WISPS = getWispServers();
-let activeTransportIdx = 0;
-let WISP = ACTIVE_WISPS[0];
+const WISP = wispUrl();
+// Epoxy waits forever on a Wisp server that never answers; give up instead.
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const epoxyModulePromise = import(new URL("epoxy.mjs", ROOT).href);
-const transportCache = new Map();
+const transport = (async () => {
+  const { default: EpoxyTransport } = await import(new URL("epoxy.mjs", ROOT).href);
+  const epoxy = new EpoxyTransport({ wisp: WISP });
+  await epoxy.init();
+  return epoxy;
+})();
 
-function getTransport(index) {
-  const server = ACTIVE_WISPS[index];
-  if (!transportCache.has(server)) {
-    transportCache.set(
-      server,
-      (async () => {
-        const { default: EpoxyTransport } = await epoxyModulePromise;
-        const epoxy = new EpoxyTransport({ wisp: server });
-        await epoxy.init();
-        return epoxy;
-      })().catch((err) => {
-        transportCache.delete(server);
-        throw err;
-      })
-    );
-  }
-  return transportCache.get(server);
-}
+// ---- Cookie jar ---------------------------------------------------------------
+// { name, value, domain, hostOnly, path, expires (ms, 0 = session) }
 
-const transport = getTransport(0);
-    ...WISP_SERVERS.filter((_, i) => i !== startIdx)
-  ];
-}
-
-const ACTIVE_WISPS = getWispServers();
-const WISP = ACTIVE_WISPS[0];
-const REQUEST_TIMEOUT_MS = 30_000;
-
-let activeTransportIdx = 0;
-const transports = ACTIVE_WISPS.map((wispServer) =>
-  (async () => {
-    const { default: EpoxyTransport } = await import(new URL("epoxy.mjs", ROOT).href);
-    const epoxy = new EpoxyTransport({ wisp: wispServer });
-    await epoxy.init();
-    return epoxy;
-  })()
-);
-
-// Helper to switch to the backup Render server when a 429 rate limit occurs
-function rotateTransport() {
-  if (transports.length > 1) {
-    activeTransportIdx = (activeTransportIdx + 1) % transports.length;
+function readJar() {
+  try {
+    const jar = JSON.parse(localStorage.getItem(JAR_KEY) || "[]");
+    return Array.isArray(jar) ? jar.filter((c) => !c.expires || c.expires > Date.now()) : [];
+  } catch {
+    return [];
   }
 }
-
-const transport = new Proxy({}, {
-  get(_, prop) {
-    return async (...args) => {
-      const current = await transports[activeTransportIdx];
-      return current[prop](...args);
-    };
-  }
-});
 
 function writeJar(jar) {
   localStorage.setItem(JAR_KEY, JSON.stringify(jar));
@@ -299,39 +247,18 @@ async function upstream({ url, method, headers, body }) {
   const cookies = cookieHeader(target);
   if (cookies) out.set("cookie", cookies);
 
-  let response, data, lastError;
-  for (let attempt = 0; attempt < ACTIVE_WISPS.length; attempt++) {
-    const idx = (activeTransportIdx + attempt) % ACTIVE_WISPS.length;
-    WISP = ACTIVE_WISPS[idx];
-    try {
-      const epoxy = await getTransport(idx);
-      let timer;
-      const res = await Promise.race([
-        epoxy.request(target, method, body && body.byteLength ? body : null, [...out], undefined),
-        new Promise((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("Wisp timeout on " + WISP)),
-            REQUEST_TIMEOUT_MS
-          );
-        })
-      ]).finally(() => clearTimeout(timer));
-      const buf = await new Response(res.body).arrayBuffer();
-      response = res;
-      data = buf;
-      activeTransportIdx = idx;
-      if (res.status === 429 && attempt + 1 < ACTIVE_WISPS.length) {
-        activeTransportIdx = (idx + 1) % ACTIVE_WISPS.length;
-        continue;
-      }
-      break;
-    } catch (err) {
-      lastError = err;
-      if (attempt + 1 < ACTIVE_WISPS.length) {
-        activeTransportIdx = (idx + 1) % ACTIVE_WISPS.length;
-      }
-    }
-  }
-  if (!response) throw lastError;
+  const epoxy = await transport;
+  let timer;
+  const response = await Promise.race([
+    epoxy.request(target, method, body && body.byteLength ? body : null, [...out], undefined),
+    new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`no answer from ${target.hostname} through the Wisp server ${WISP} in ${REQUEST_TIMEOUT_MS / 1000}s`)),
+        REQUEST_TIMEOUT_MS,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+  let data = await new Response(response.body).arrayBuffer();
 
   let jar = null;
   const kept = [];
