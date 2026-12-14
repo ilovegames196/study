@@ -53,17 +53,29 @@ const say = (text) => {
 // localStorage cannot carry it), the page remembers that server for the joins
 // that follow. Otherwise it uses /wisp/ on this host, which server.ts serves.
 
+const LOCAL_WISP = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/wisp/`;
+const WISP_SERVERS = [
+  { name: "Phone (Local Termux)", url: LOCAL_WISP },
+  { name: "Render (weblox-y9uq)", url: "wss://weblox-y9uq" + ".onrender" + ".com/wisp/" },
+];
+
 function wispUrl() {
   const url = new URL(location.href);
   const given = url.searchParams.get("wisp");
   if (given !== null) {
-    if (/^wss?:\/\//i.test(given)) localStorage.setItem(WISP_KEY, given);
+    if (given === "local") localStorage.setItem(WISP_KEY, LOCAL_WISP);
+    else if (/^wss?:\/\//i.test(given)) localStorage.setItem(WISP_KEY, given);
     url.searchParams.delete("wisp");
     history.replaceState(history.state, "", url);
   }
   const stored = localStorage.getItem(WISP_KEY);
-  if (stored && /^wss?:\/\//i.test(stored)) return stored;
-    return "wss://weblox-y9uq" + ".onrender" + ".com/wisp/";
+  if (stored && /^wss?:\/\//i.test(stored)) {
+    if (stored.endsWith("/wisp/") && (stored.includes("localhost") || stored.includes("127.0.0.1") || stored.includes("trycloudflare.com"))) {
+      return LOCAL_WISP;
+    }
+    return stored;
+  }
+  return LOCAL_WISP;
 }
 
 const WISP = wispUrl();
@@ -495,12 +507,31 @@ function showLauncher() {
   const launcher = document.createElement("main");
   launcher.className = "launcher";
   launcher.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+      <label for="wisp-select">Backend:</label>
+      <select id="wisp-select" style="flex:1;padding:6px;border-radius:6px;">
+        ${WISP_SERVERS.map((s) => `<option value="${s.url}" ${s.url === WISP ? "selected" : ""}>${s.name}</option>`).join("")}
+        ${!WISP_SERVERS.some((s) => s.url === WISP) ? `<option value="${WISP}" selected>Custom (${WISP})</option>` : ""}
+        <option value="custom">Custom Wisp URL…</option>
+      </select>
+    </div>
     <form role="search">
       <input type="search" placeholder="Search games or paste a game link" aria-label="Search games or paste a game link" autocomplete="off" spellcheck="false">
       <button type="submit">Search</button>
     </form>
     <p class="launcher-status" role="status"></p>
     <ul class="launcher-games"></ul>`;
+  const wispSelect = launcher.querySelector("#wisp-select");
+  wispSelect.addEventListener("change", () => {
+    let next = wispSelect.value;
+    if (next === "custom") {
+      const entered = prompt("Enter Wisp URL (ws:// or wss://):", WISP);
+      if (!entered || !/^wss?:\/\//i.test(entered.trim())) { wispSelect.value = WISP; return; }
+      next = entered.trim();
+    }
+    localStorage.setItem(WISP_KEY, next);
+    location.reload();
+  });
   const form = launcher.querySelector("form");
   const input = launcher.querySelector("input");
   const status = launcher.querySelector(".launcher-status");
